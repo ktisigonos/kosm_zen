@@ -238,10 +238,10 @@ pub fn extraPrefs(self: Mod, allocator: std.mem.Allocator) std.mem.Allocator.Err
 }
 
 /// Writes the mod's CSS and its list of string prefs into the profile at `directory`, and
-/// checks that the mod is in Zen's mod list there, which only Zen or the user may add it to.
-/// `own` and `extras` are the prefs from `prefs` and `extraPrefs`; Zen sets each one that is
-/// not a switch as a property.
-pub fn write(output: *kosm.Output, directory: []const u8, own: []const kosm.Setting.Keyed, extras: []const kosm.Setting) kosm.Output.Error!void {
+/// makes Zen's mod list there hold the mod, adding its entry when `add_entry` and else failing
+/// when it is missing. `own` and `extras` are the prefs from `prefs` and `extraPrefs`; Zen sets
+/// each one that is not a switch as a property.
+pub fn write(output: *kosm.Output, directory: []const u8, own: []const kosm.Setting.Keyed, extras: []const kosm.Setting, add_entry: bool) kosm.Output.Error!void {
     const folder = try std.mem.concat(output.allocator, u8, &.{ directory, "/chrome/zen-themes/", id });
     const stylesheet = try std.mem.concat(output.allocator, u8, &.{ folder, "/chrome.css" });
     var stylesheet_values = switches;
@@ -253,7 +253,8 @@ pub fn write(output: *kosm.Output, directory: []const u8, own: []const kosm.Sett
     for (extras) |pref| try entries.append(output.allocator, .{ .property = pref.path, .label = pref.path });
     try output.generate(.{ .file = try std.mem.concat(output.allocator, u8, &.{ folder, "/preferences.json" }), .lang = "json" }, entries.items);
 
-    try checkEntry(output, try std.mem.concat(output.allocator, u8, &.{ directory, "/zen-themes.json" }));
+    const list = try std.mem.concat(output.allocator, u8, &.{ directory, "/zen-themes.json" });
+    if (add_entry) try addEntry(output, list) else try checkEntry(output, list);
 }
 
 /// One pref in a mod's `preferences.json`, as Zen reads it.
@@ -263,12 +264,37 @@ const PreferenceEntry = struct {
     type: []const u8 = "string",
 };
 
+/// The mod's entry in `zen-themes.json`, as kosm adds it.
+const Entry = struct {
+    id: []const u8 = id,
+    name: []const u8 = "Kosm",
+    description: []const u8 = "The kosmos' colors and tab animation, written by kosm.",
+    author: []const u8 = "kosm",
+    version: []const u8 = "1.0.0",
+    preferences: []const u8 = entry_field ++ ".json",
+    enabled: bool = true,
+};
+
+/// Adds the mod's entry to `zen-themes.json`, creating the file when missing (Zen reads a
+/// missing one as empty), or sets the `preferences` field of the entry there. An entry the
+/// user turned off in Zen stays off.
+fn addEntry(output: *kosm.Output, file: []const u8) kosm.Output.Error!void {
+    var mods = output.edit(.{ .files = file, .lang = "json" }) catch |err| switch (err) {
+        error.NoFile => return output.generate(.{ .file = file, .lang = "json" }, .{ .kosm = Entry{} }),
+        else => return err,
+    };
+    const found = try mods.nodes(id);
+    if (found.len == 0) return mods.insert((try mods.nodes(""))[0], id, Entry{});
+    if ((try mods.nodes(id ++ "." ++ entry_field)).len == 0) return mods.insert(found[0], entry_field, entry_field ++ ".json");
+    try mods.set(id ++ "." ++ entry_field, entry_field ++ ".json");
+}
+
 /// Sets the mod's `preferences` field in `zen-themes.json`, failing with what to add when the
 /// file or the mod's entry is missing.
 fn checkEntry(output: *kosm.Output, file: []const u8) kosm.Output.Error!void {
-    const how = "add the kosm mod's entry to it with Zen closed, as kosm_zen's README shows, so Zen loads the mod";
+    const how = "add the kosm mod's entry to it, as kosm_zen's README shows, or set the profile's add_mod_entry so kosm adds it";
     var mods = output.edit(.{ .files = file, .lang = "json" }) catch |err| switch (err) {
-        error.NoFile => return output.fail(file, "does not exist; start Zen once, then " ++ how, .{}),
+        error.NoFile => return output.fail(file, "does not exist; " ++ how, .{}),
         else => return err,
     };
     if ((try mods.nodes(id)).len == 0) return output.fail(file, "has no mod '" ++ id ++ "'; " ++ how, .{});

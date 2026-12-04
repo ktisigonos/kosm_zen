@@ -21,10 +21,16 @@ when it starts, so your own `userChrome.css` can use them too, with no `@import`
 }
 ```
 
-kosm writes the mod to `chrome/zen-themes/kosm/` in each profile, but only Zen and you add mods
-to Zen's list of mods. Once per profile, with Zen closed, add this entry to the profile's
-`zen-themes.json` (start Zen once first if the file is missing), inside its outer `{ }`, with a
-comma after the entry before it:
+kosm writes the mod to `chrome/zen-themes/kosm/` in each profile and adds its entry to the
+profile's `zen-themes.json`, Zen's list of mods, creating the file if Zen hasn't yet; there is
+nothing to install. Zen reads that list afresh whenever it uses it, so Zen may be open. Turning
+the mod off in Zen's settings sticks: kosm keeps only the entry's `preferences` field set, which
+Zen needs to read the mod's prefs. Zen's mod updater leaves the mod alone: the mod store doesn't
+know it.
+
+To manage the entry yourself, set `profile.add_mod_entry = false`; an apply then fails naming
+the file while the entry is missing. Add it inside the file's outer `{ }`, with a comma after
+the entry before it:
 
 ```json
 "kosm": {
@@ -37,10 +43,6 @@ comma after the entry before it:
   "enabled": true
 }
 ```
-
-kosm keeps the entry's `preferences` field set (Zen reads the mod's prefs only while it is),
-so an apply fails naming the file when the entry is missing. Zen's mod updater leaves the mod
-alone: the mod store doesn't know it.
 
 A change shows after Zen restarts, or at once with `profile.live` and Kosm Live (below).
 
@@ -162,6 +164,7 @@ On a machine without Zen, set `profile = null` (a profile glob matching nothing 
 | `mod` | `.{}`: no mod; the app fills its own profile's from its fields. `kosm_zen.Mod.from(theme)` gives the app's defaults. Its fields are the app's color fields, `hovered`, `tab_switch`, `compact_sidebar`, the tab bar widths and `extra` |
 | `extra` | `&.{}`: prefs the app doesn't cover, by their whole about:config name |
 | `live` | `false`: the prefs take effect when Zen starts; `true` also writes them for Kosm Live to set at once |
+| `add_mod_entry` | `true`: adds the mod's entry to `zen-themes.json` when missing (an entry turned off in Zen stays off); `false`: the entry is yours to add |
 
 `extra` writes prefs `prefs` doesn't cover, after its own, each named by its whole about:config
 name (no quotes needed): `.{ .path = "zen.urlbar.behavior", .value = .{ .string = "float" } }`.

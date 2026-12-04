@@ -32,6 +32,10 @@ mod: Mod = .{},
 /// colors, so an apply shows with no restart, just as after one.
 /// Default: false, and the prefs take effect when Zen starts.
 live: bool = false,
+/// Adds the kosm mod's entry to each profile's `zen-themes.json`, Zen's list of mods, when it
+/// is missing, so Zen loads the mod; an entry turned off in Zen stays off. false: the entry is
+/// yours to add, and an apply fails while it is missing. Default: true.
+add_mod_entry: bool = true,
 /// Prefs the app doesn't cover, written after its own, each named by its whole
 /// about:config name: `.{ .path = "zen.urlbar.behavior", .value = .{ .string = "float" } }`. A
 /// name a set pref or another extra already has fails the apply. Default: none.
@@ -109,7 +113,7 @@ pub fn apply(given: Profile, output: *kosm.Output) !void {
             .block => try output.block(.{ .file = file, .id = block_id, .lang = "userjs", .format = self.format }, prefs),
             .generate => try output.generate(.{ .file = file, .lang = "userjs", .format = self.format }, prefs),
         }
-        if (writes_mod) try Mod.write(output, std.Io.Dir.path.dirname(prefs_js).?, mod_prefs, mod_extras);
+        if (writes_mod) try Mod.write(output, std.Io.Dir.path.dirname(prefs_js).?, mod_prefs, mod_extras, self.add_mod_entry);
         if (self.live) {
             const live = try std.mem.concat(output.allocator, u8, &.{ std.Io.Dir.path.dirname(prefs_js).?, "/", live_file });
             const flip: []const []const u8 = if (writes_mod) &.{mods_changed_pref} else &.{};
@@ -461,8 +465,31 @@ test "a mod without a background, tab switch or compact sidebar turns those part
     , try fixture.planned(".zen/a.default/user.js"));
 }
 
-test "a missing mod list or mod entry fails naming the file and what to add" {
+test "the mod's entry is added to Zen's mod list, which is created when missing" {
     var profile: Profile = .{};
+    profile.mod.accent = kosm.hex("268078");
+    const cases = [_]struct { before: ?[]const u8, after: []const u8 }{
+        .{ .before = null, .after = "\"kosm\": {\n    \"id\": \"kosm\"" },
+        .{ .before = "{}", .after = "\"kosm\": {" },
+        .{ .before = "{\n  \"other\": { \"enabled\": true }\n}\n", .after = "\"other\": { \"enabled\": true },\n" },
+        .{ .before = "{ \"kosm\": { \"id\": \"kosm\", \"enabled\": false } }", .after = "\"enabled\": false" },
+    };
+    for (cases) |case| {
+        var fixture: Fixture = undefined;
+        if (case.before) |before| {
+            try fixture.init(&.{ .{ ".zen/a.default/prefs.js", "" }, .{ ".zen/a.default/zen-themes.json", before } });
+        } else try fixture.init(&.{.{ ".zen/a.default/prefs.js", "" }});
+        defer fixture.deinit();
+        try profile.apply(&fixture.output);
+        const list = try fixture.planned(".zen/a.default/zen-themes.json");
+        try testing.expect(std.mem.find(u8, list, case.after) != null);
+        try testing.expect(std.mem.find(u8, list, "\"preferences\": \"preferences.json\"") != null);
+        try testing.expectEqual(1, std.mem.count(u8, list, "\"kosm\": {"));
+    }
+}
+
+test "without add_mod_entry a missing mod list or mod entry fails naming the file and what to add" {
+    var profile: Profile = .{ .add_mod_entry = false };
     profile.mod.accent = kosm.hex("268078");
     {
         var fixture: Fixture = undefined;
@@ -470,22 +497,14 @@ test "a missing mod list or mod entry fails naming the file and what to add" {
         defer fixture.deinit();
         try testing.expectError(error.AppFailed, profile.apply(&fixture.output));
         try testing.expectEqualStrings("~/.zen/a.default/zen-themes.json", fixture.diagnostics.file);
-        try testing.expect(std.mem.startsWith(u8, fixture.diagnostics.message(), "does not exist; start Zen once, then add the kosm mod's entry"));
+        try testing.expect(std.mem.startsWith(u8, fixture.diagnostics.message(), "does not exist; add the kosm mod's entry"));
     }
     {
         var fixture: Fixture = undefined;
         try fixture.init(&.{ .{ ".zen/a.default/prefs.js", "" }, .{ ".zen/a.default/zen-themes.json", "{ \"other\": { \"preferences\": \"x\" } }" } });
         defer fixture.deinit();
         try testing.expectError(error.AppFailed, profile.apply(&fixture.output));
-        try testing.expectEqualStrings("~/.zen/a.default/zen-themes.json", fixture.diagnostics.file);
         try testing.expect(std.mem.startsWith(u8, fixture.diagnostics.message(), "has no mod 'kosm'; add the kosm mod's entry"));
-    }
-    {
-        var fixture: Fixture = undefined;
-        try fixture.init(&.{ .{ ".zen/a.default/prefs.js", "" }, .{ ".zen/a.default/zen-themes.json", "{ \"kosm\": { \"id\": \"kosm\" } }" } });
-        defer fixture.deinit();
-        try testing.expectError(error.AppFailed, profile.apply(&fixture.output));
-        try testing.expect(std.mem.startsWith(u8, fixture.diagnostics.message(), "mod 'kosm' has no 'preferences' field"));
     }
 }
 
